@@ -8,11 +8,11 @@ pub struct Extraction {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Entity {
-    pub name: String, 
+    pub name: String,
 
     #[serde(rename = "type")]
     pub entity_type: String,
-    pub description: String,   
+    pub description: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -32,4 +32,3 @@ pub struct ComunityReport {
     pub community_id: usize,
     pub members: Vec<String>,
 }
-

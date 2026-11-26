@@ -1,12 +1,11 @@
-use petgraph::graph::{Graph, NodeIndex};
 use petgraph::Undirected;
+use petgraph::graph::{Graph, NodeIndex};
 use petgraph::visit::EdgeRef;
 use std::collections::{HashMap, HashSet};
 
 use graphops::graph::{Graph as GraphOpsGraph, WeightedGraph};
 
 use crate::models::{Entity, Extraction, Relationship};
-
 
 #[derive(Debug, Clone)]
 pub struct GraphNode {
@@ -18,7 +17,7 @@ pub struct GraphNode {
 #[derive(Debug, Clone)]
 pub struct GraphEdge {
     pub description: String,
-    pub strength: f32, 
+    pub strength: f32,
     pub source_chunk_id: usize,
 }
 
@@ -29,31 +28,29 @@ pub struct KnowledgeGraph {
 
 #[derive(Debug)]
 pub struct Community {
-    pub id: usize, 
+    pub id: usize,
     pub members: Vec<NodeIndex>,
-} 
-
+}
 
 impl KnowledgeGraph {
-    pub fn new () -> Self {
+    pub fn new() -> Self {
         Self {
             graph: Graph::new_undirected(),
             node_indices: HashMap::new(),
         }
     }
 
-    pub fn add_entity(&mut self, entity: &Entity) -> NodeIndex{
-
+    pub fn add_entity(&mut self, entity: &Entity) -> NodeIndex {
         if let Some(&node_index) = self.node_indices.get(&entity.name) {
-             let node = &mut self.graph[node_index];
+            let node = &mut self.graph[node_index];
 
-             if !entity.description.is_empty() && !node.description.contains(&entity.description) {
+            if !entity.description.is_empty() && !node.description.contains(&entity.description) {
                 if !node.description.is_empty() {
                     node.description.push(' ');
                 }
 
                 node.description.push_str(&entity.description);
-             }
+            }
             return node_index;
         }
 
@@ -68,7 +65,6 @@ impl KnowledgeGraph {
         self.node_indices.insert(entity.name.clone(), node_index);
 
         node_index
-
     }
 
     pub fn add_relationship(&mut self, relationship: &Relationship, source_chunk_id: usize) {
@@ -89,8 +85,7 @@ impl KnowledgeGraph {
                 edge.description.push(' ');
                 edge.description.push_str(&relationship.description);
             }
-        }
-        else {
+        } else {
             let edge = GraphEdge {
                 description: relationship.description.clone(),
                 strength: relationship.strength,
@@ -122,14 +117,12 @@ impl KnowledgeGraph {
     }
 
     pub fn detect_communities(&self) -> Vec<usize> {
-        let weighted_graph = WeightedPetgraph {
-            graph: &self.graph,
-        };
+        let weighted_graph = WeightedPetgraph { graph: &self.graph };
 
         graphops::louvain::louvain_weighted(&weighted_graph, 1.0)
     }
 
-    pub fn group_by_community(&self, labels:  &[usize]) -> Vec<Community> {
+    pub fn group_by_community(&self, labels: &[usize]) -> Vec<Community> {
         let mut groups: HashMap<usize, Vec<NodeIndex>> = HashMap::new();
 
         for node_index in self.graph.node_indices() {
@@ -138,7 +131,10 @@ impl KnowledgeGraph {
             groups.entry(community_id).or_default().push(node_index);
         }
 
-        groups.into_iter().map(|(id, members)| Community {id, members}).collect()
+        groups
+            .into_iter()
+            .map(|(id, members)| Community { id, members })
+            .collect()
     }
 
     pub fn build_community_content(&self, community: &Community) -> String {
@@ -150,10 +146,8 @@ impl KnowledgeGraph {
             let node = &self.graph[*node_index];
 
             content.push_str(&format!(
-                 "- {} ({}): {}\n",
-                    node.name,
-                    node.entity_type,
-                    node.description
+                "- {} ({}): {}\n",
+                node.name, node.entity_type, node.description
             ));
         }
 
@@ -172,9 +166,7 @@ impl KnowledgeGraph {
 
                 relationship_lines.push(format!(
                     "- {} -> {}: {}",
-                    source_node.name,
-                    target_node.name,
-                    relationship.description
+                    source_node.name, target_node.name, relationship.description
                 ));
             }
         }
@@ -189,26 +181,24 @@ impl KnowledgeGraph {
         }
 
         content
-
     }
-    
-
 }
 
 pub struct WeightedPetgraph<'a> {
     pub graph: &'a petgraph::Graph<GraphNode, GraphEdge, petgraph::Undirected>,
 }
 
-impl <'a> GraphOpsGraph for WeightedPetgraph<'a> {
-
+impl<'a> GraphOpsGraph for WeightedPetgraph<'a> {
     fn node_count(&self) -> usize {
         self.graph.node_count()
     }
 
     fn neighbors(&self, node: usize) -> Vec<usize> {
-        self.graph.neighbors(petgraph::graph::NodeIndex::new(node)).map(|idx| idx.index()).collect()
+        self.graph
+            .neighbors(petgraph::graph::NodeIndex::new(node))
+            .map(|idx| idx.index())
+            .collect()
     }
-    
 }
 
 impl<'a> WeightedGraph for WeightedPetgraph<'a> {
@@ -218,9 +208,7 @@ impl<'a> WeightedGraph for WeightedPetgraph<'a> {
 
         self.graph
             .find_edge(source, target)
-            .map(|edge_index| {self.
-                graph[edge_index].strength as f64
-            })
+            .map(|edge_index| self.graph[edge_index].strength as f64)
             .unwrap_or(0.0)
     }
 }
