@@ -7,9 +7,7 @@ use graph::KnowledgeGraph;
 use petgraph::visit::EdgeRef;
 use reqwest::Client;
 
-use crate::llm::generate_community_report;
-
-use llm::extract_entities_and_relationships;
+use crate::llm::{generate_community_report, global_search, extract_entities_and_relationships};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -177,6 +175,15 @@ async fn main() -> Result<()> {
         );
         println!();
     }
+
+    println!("\nRunning Global Search...\n");
+
+    let query = "What are the main techniques for making LLMs more efficient and cost-effective?";
+
+    let answer = global_search(&client, model, query, &community_reports, 0.3).await?;
+
+    println!("\n========== GLOBAL SEARCH ANSWER ==========\n");
+    println!("{}", answer);
 
     Ok(())
 }

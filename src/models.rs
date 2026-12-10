@@ -32,3 +32,18 @@ pub struct ComunityReport {
     pub community_id: usize,
     pub members: Vec<String>,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct MapResult {
+    pub relevant: bool,
+    pub key_points: Vec<String>,
+    pub relevance_score: f32,
+}
+
+#[derive(Debug)]
+
+pub struct RelevantPoints {
+    pub community: String,
+    pub points: Vec<String>,
+    pub score: f32,
+}

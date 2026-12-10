@@ -1,8 +1,10 @@
+use std::vec;
+
 use anyhow::{Context, Ok, Result};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{ComunityReport, Extraction};
+use crate::models::{ComunityReport, Extraction, MapResult, RelevantPoints};
 
 const OLLAMA_URL: &str = "http://localhost:11434/api/chat";
 
@@ -54,12 +56,41 @@ Return ONLY valid JSON:
 }
 "#;
 
+const MAP_PROMPT: &str = r#"
+You are analysing a community report to help answer a user query.
+
+If this report is relevant to the query, extract the key points that address it.
+
+Return ONLY valid JSON:
+{
+    "relevant": true,
+    "key_points": ["...", "..."],
+    "relevance_score": 0.0
+}
+
+If not relevant:
+{"relevant": false, "key_points": [], "relevance_score": 0.0}
+"#;
+
+const REDUCE_PROMPT: &str = r#"
+You are synthesising partial answers from multiple community reports
+to answer a user's question comprehensively.
+
+Produce a well-structured, thorough answer in natural language.
+Use paragraphs and bullet points where appropriate.
+Avoid repetition.
+Cite the community titles where relevant.
+
+Do NOT return JSON.
+Do NOT use a JSON object or array.
+"#;
+
 #[derive(Debug, Serialize)]
 struct OllamaRequest {
     model: String,
     messages: Vec<Message>,
     stream: bool,
-    format: String,
+    format: Option<String>,
     options: OllamaOptions,
 }
 
@@ -112,7 +143,7 @@ pub async fn extract_entities_and_relationships(
 
         stream: false,
 
-        format: "json".to_string(),
+        format: Some("json".to_string()),
 
         options: OllamaOptions { temperature: 0.0 },
     };
@@ -160,7 +191,7 @@ pub async fn generate_community_report(
         ],
 
         stream: false,
-        format: "json".to_string(),
+        format: Some("json".to_string()),
         options: OllamaOptions { temperature: (0.0) },
     };
 
@@ -175,13 +206,6 @@ pub async fn generate_community_report(
 
     let report_content: CommunityReportContent = serde_json::from_str(&response.message.content)?;
 
-    // println!(
-    //     "\n--- RAW COMMUNITY REPORT ---\n{}\n",
-    //     response.message.content
-    // );
-
-    // let report_content: CommunityReportContent = serde_json::from_str(&response.message.content)?;
-
     Ok(ComunityReport {
         title: report_content.title,
         summary: report_content.summary,
@@ -190,4 +214,172 @@ pub async fn generate_community_report(
         community_id,
         members,
     })
+}
+
+pub async fn map_community_report(
+    client: &Client,
+    model: &str,
+    query: &str,
+    report: &ComunityReport,
+) -> Result<MapResult> {
+    let report_text = format!(
+        "Title: {}\n\
+         Summary: {}\n\
+         Key themes: {}\n\
+         Important entities: {}",
+        report.title,
+        report.summary,
+        report.key_themes.join(", "),
+        report.most_important_entities.join(", "),
+    );
+
+    let request = OllamaRequest {
+        model: model.to_string(),
+        messages: vec![
+            Message {
+                role: "system".to_string(),
+                content: MAP_PROMPT.to_string(),
+            },
+            Message {
+                role: "user".to_string(),
+                content: format!("Query: {}\n\nReport:\n{}", query, report_text),
+            },
+        ],
+
+        stream: false,
+        format: Some("json".to_string()),
+        options: OllamaOptions { temperature: 0.0 },
+    };
+
+    let response = client
+        .post(OLLAMA_URL)
+        .json(&request)
+        .send()
+        .await
+        .context("Failed to contact Ollama during map stage")?
+        .error_for_status()
+        .context("Ollama returned an error during map stage")?
+        .json::<OllamaResponse>()
+        .await
+        .context("Failed to parse Ollama response during map stage")?;
+
+    let result: MapResult = serde_json::from_str(&response.message.content)
+        .context("LLM returned invalid map result JSON")?;
+
+    Ok(result)
+}
+
+pub async fn map_all_communities(
+    client: &Client,
+    model: &str,
+    query: &str,
+    reports: &[ComunityReport],
+    relevancethreshold: f32,
+) -> Result<Vec<RelevantPoints>> {
+    let mut relevant_points = Vec::new();
+
+    println!("Processing {} communities...\n", reports.len());
+
+    for report in reports {
+        let result = map_community_report(client, model, query, report).await?;
+
+        let is_relevant = result.relevant && result.relevance_score > relevancethreshold;
+
+        let status = if is_relevant { "RELEVANT" } else { "SKIPPED" };
+
+        println!(
+            "[{}] {} (score={:.2})",
+            status, report.title, result.relevance_score
+        );
+
+        if is_relevant {
+            relevant_points.push(RelevantPoints {
+                community: report.title.clone(),
+                points: result.key_points,
+                score: result.relevance_score,
+            });
+        }
+    }
+
+    Ok(relevant_points)
+}
+
+pub async fn reduce_answer(
+    client: &Client,
+    model: &str,
+    query: &str,
+    mut relevant_points: Vec<RelevantPoints>,
+) -> Result<String> {
+    if relevant_points.is_empty() {
+        return Ok("No relevant communities found for this query.".to_string());
+    }
+
+    relevant_points.sort_by(|a, b| b.score.total_cmp(&a.score));
+
+    let context = relevant_points
+        .iter()
+        .map(|item| {
+            format!(
+                "From '{}': \n '{}'",
+                item.community,
+                item.points
+                    .iter()
+                    .map(|point| format!("- {}", point))
+                    .collect::<Vec<String>>()
+                    .join("\n")
+            )
+        })
+        .collect::<Vec<String>>()
+        .join("\n\n");
+
+    let request = OllamaRequest {
+        model: model.to_string(),
+        messages: vec![
+            Message {
+                role: "system".to_string(),
+                content: REDUCE_PROMPT.to_string(),
+            },
+            Message {
+                role: "user".to_string(),
+                content: format!("Query: {}\n\nPartial answers:\n{}", query, context),
+            },
+        ],
+
+        stream: false,
+        format: Some("json".to_string()),
+        options: OllamaOptions { temperature: 0.3 },
+    };
+
+    let response = client
+        .post(OLLAMA_URL)
+        .json(&request)
+        .send()
+        .await
+        .context("Failed to contact Ollama during reduce stage")?
+        .error_for_status()
+        .context("Ollama returned an error during reduce stage")?
+        .json::<OllamaResponse>()
+        .await
+        .context("Failed to parse Ollama response during reduce stage")?;
+
+    Ok(response.message.content)
+}
+
+pub async fn global_search(
+    client: &Client,
+    model: &str,
+    query: &str,
+    reports: &[ComunityReport],
+    relevancethreshold: f32,
+) -> Result<String> {
+    println!("Global Search '{}'", query);
+
+    let relevant_points =
+        map_all_communities(client, model, query, reports, relevancethreshold).await?;
+
+    println!("\nFound {} relevant communities.", relevant_points.len());
+
+    let answer = reduce_answer(client, model, query, relevant_points).await?;
+
+    Ok(answer)
 }
