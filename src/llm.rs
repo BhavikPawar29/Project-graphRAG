@@ -152,16 +152,14 @@ pub async fn extract_entities_and_relationships(
         .json(&request)
         .send()
         .await
-        .context("Failed to contact Ollama")?;
-
-    let response = response
+        .context("Failed to contact Ollama during entity extraction")?
         .error_for_status()
-        .context("Ollama returned an error")?;
+        .context("Ollama returned an error during entity extraction")?;
 
     let ollama_response: OllamaResponse = response
         .json()
         .await
-        .context("Failed to parse Ollama reponse")?;
+        .context("Failed to parse Ollama response during entity extraction")?;
 
     let extraction: Extraction = serde_json::from_str(&ollama_response.message.content)
         .context("LLM returned invalied extraction JSON")?;
@@ -199,12 +197,16 @@ pub async fn generate_community_report(
         .post(format!("{}/api/chat", ollama_url))
         .json(&request)
         .send()
-        .await?
-        .error_for_status()?
+        .await
+        .context("Failed to contact Ollama during community report generation")?
+        .error_for_status()
+        .context("Ollama returned an error during community report generation")?
         .json::<OllamaResponse>()
-        .await?;
+        .await
+        .context("Failed to parse Ollama response during community report generation")?;
 
-    let report_content: CommunityReportContent = serde_json::from_str(&response.message.content)?;
+    let report_content: CommunityReportContent = serde_json::from_str(&response.message.content)
+        .context("LLM returned invalid community report JSON")?;
 
     Ok(ComunityReport {
         title: report_content.title,
@@ -349,7 +351,7 @@ pub async fn reduce_answer(
         ],
 
         stream: false,
-        format: Some("json".to_string()),
+        format: None,
         options: OllamaOptions { temperature: 0.3 },
     };
 
@@ -378,12 +380,22 @@ pub async fn global_search(
 ) -> Result<String> {
     println!("Global Search '{}'", query);
 
-    let relevant_points =
-        map_all_communities(client, ollama_url, model, query, reports, relevancethreshold).await?;
+    let relevant_points = map_all_communities(
+        client,
+        ollama_url,
+        model,
+        query,
+        reports,
+        relevancethreshold,
+    )
+    .await
+    .context("Global search failed during the map stage")?;
 
     println!("\nFound {} relevant communities.", relevant_points.len());
 
-    let answer = reduce_answer(client, ollama_url, model, query, relevant_points).await?;
+    let answer = reduce_answer(client, ollama_url, model, query, relevant_points)
+        .await
+        .context("Global search failed during the reduce stage")?;
 
     Ok(answer)
 }

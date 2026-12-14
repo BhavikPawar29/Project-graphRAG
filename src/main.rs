@@ -1,7 +1,7 @@
+mod config;
 mod graph;
 mod llm;
 mod models;
-mod config;
 
 use anyhow::{Ok, Result};
 use graph::KnowledgeGraph;
@@ -10,7 +10,7 @@ use reqwest::Client;
 
 use config::Config;
 
-use crate::llm::{generate_community_report, global_search, extract_entities_and_relationships};
+use crate::llm::{extract_entities_and_relationships, generate_community_report, global_search};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -70,7 +70,8 @@ async fn main() -> Result<()> {
     for (i, chunk) in corpus.iter().enumerate() {
         println!("Processing chunk {}...", i + 1);
 
-        let extraction = extract_entities_and_relationships(&client, ollama_url, model, chunk).await?;
+        let extraction =
+            extract_entities_and_relationships(&client, ollama_url, model, chunk).await?;
 
         let entity_count = extraction.entities.len();
         let relationship_count = extraction.relationships.len();
@@ -155,7 +156,8 @@ async fn main() -> Result<()> {
             .collect();
 
         let report =
-            generate_community_report(&client, ollama_url, model, community.id, members, &content).await?;
+            generate_community_report(&client, ollama_url, model, community.id, members, &content)
+                .await?;
 
         community_reports.push(report);
     }
