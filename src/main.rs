@@ -3,7 +3,8 @@ mod graph;
 mod llm;
 mod models;
 
-use anyhow::{Ok, Result};
+use anyhow::Result;
+use futures::stream::{self, StreamExt};
 use graph::KnowledgeGraph;
 use petgraph::visit::EdgeRef;
 use reqwest::Client;
@@ -62,32 +63,43 @@ async fn main() -> Result<()> {
 
     println!("Extracting entities and relationships...\n");
 
-    let mut total_entities = 0;
-    let mut total_relationships = 0;
+    let mut extractions: Vec<_> = stream::iter(corpus.iter().enumerate())
+        .map(|(i, chunk)| {
+            let client = &client;
+            let ollama_url = ollama_url.to_string();
+            let model = model.to_string();
 
-    let mut extractions = Vec::new();
+            async move {
+                println!("Processing chunk {}...", i + 1);
 
-    for (i, chunk) in corpus.iter().enumerate() {
-        println!("Processing chunk {}...", i + 1);
+                let extraction =
+                    extract_entities_and_relationships(client, &ollama_url, &model, chunk).await?;
 
-        let extraction =
-            extract_entities_and_relationships(&client, ollama_url, model, chunk).await?;
+                println!(
+                    "  Chunk {}: {} entities, {} relationships",
+                    i + 1,
+                    extraction.entities.len(),
+                    extraction.relationships.len()
+                );
 
-        let entity_count = extraction.entities.len();
-        let relationship_count = extraction.relationships.len();
+                Result::<(usize, _), anyhow::Error>::Ok((i, extraction))
+            }
+        })
+        .buffer_unordered(2)
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
 
-        total_entities += entity_count;
-        total_relationships += relationship_count;
+    extractions.sort_by_key(|(i, _)| *i);
 
-        println!(
-            "  Chunk {}: {} entities, {} relationships",
-            i + 1,
-            entity_count,
-            relationship_count
-        );
+    let extractions: Vec<_> = extractions
+        .into_iter()
+        .map(|(_, extraction)| extraction)
+        .collect();
 
-        extractions.push(extraction);
-    }
+    let total_entities: usize = extractions.iter().map(|e| e.entities.len()).sum();
+    let total_relationships: usize = extractions.iter().map(|e| e.relationships.len()).sum();
 
     println!();
     println!(
@@ -142,25 +154,51 @@ async fn main() -> Result<()> {
 
     println!("\nGenerating community reports...");
 
-    let mut community_reports = Vec::new();
+    let mut community_reports: Vec<_> = stream::iter(community_groups.iter().enumerate())
+        .map(|(i, community)| {
+            let client = &client;
+            let knowledge_graph = &knowledge_graph;
+            let ollama_url = ollama_url.to_string();
+            let model = model.to_string();
 
-    for community in &community_groups {
-        println!("Generating report for Community {}...", community.id);
+            let community_id = community.id;
 
-        let content = knowledge_graph.build_community_content(community);
+            let content = knowledge_graph.build_community_content(community);
 
-        let members: Vec<String> = community
-            .members
-            .iter()
-            .map(|node_index| knowledge_graph.graph[*node_index].name.clone())
-            .collect();
+            let members: Vec<String> = community
+                .members
+                .iter()
+                .map(|node_index| knowledge_graph.graph[*node_index].name.clone())
+                .collect();
 
-        let report =
-            generate_community_report(&client, ollama_url, model, community.id, members, &content)
+            async move {
+                println!("Generating report for Community {}...", community_id);
+
+                let report = generate_community_report(
+                    client,
+                    &ollama_url,
+                    &model,
+                    community_id,
+                    members,
+                    &content,
+                )
                 .await?;
 
-        community_reports.push(report);
-    }
+                Result::<(usize, _), anyhow::Error>::Ok((i, report))
+            }
+        })
+        .buffer_unordered(2)
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
+
+    community_reports.sort_by_key(|(i, _)| *i);
+
+    let community_reports: Vec<_> = community_reports
+        .into_iter()
+        .map(|(_, report)| report)
+        .collect();
 
     println!(
         "\nGenerated {} community reports:\n",
