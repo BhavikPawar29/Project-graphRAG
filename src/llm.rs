@@ -6,8 +6,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::{ComunityReport, Extraction, MapResult, RelevantPoints};
 
-const OLLAMA_URL: &str = "http://localhost:11434/api/chat";
-
 const EXTRACTION_PROMPT: &str = r#"
 You are an information-extraction assistant.
 
@@ -125,6 +123,7 @@ struct CommunityReportContent {
 
 pub async fn extract_entities_and_relationships(
     client: &Client,
+    ollama_url: &str,
     model: &str,
     chunk: &str,
 ) -> Result<Extraction> {
@@ -149,7 +148,7 @@ pub async fn extract_entities_and_relationships(
     };
 
     let response = client
-        .post(OLLAMA_URL)
+        .post(format!("{}/api/chat", ollama_url))
         .json(&request)
         .send()
         .await
@@ -172,6 +171,7 @@ pub async fn extract_entities_and_relationships(
 
 pub async fn generate_community_report(
     client: &Client,
+    ollama_url: &str,
     model: &str,
     community_id: usize,
     members: Vec<String>,
@@ -196,7 +196,7 @@ pub async fn generate_community_report(
     };
 
     let response = client
-        .post(OLLAMA_URL)
+        .post(format!("{}/api/chat", ollama_url))
         .json(&request)
         .send()
         .await?
@@ -218,6 +218,7 @@ pub async fn generate_community_report(
 
 pub async fn map_community_report(
     client: &Client,
+    ollama_url: &str,
     model: &str,
     query: &str,
     report: &ComunityReport,
@@ -252,7 +253,7 @@ pub async fn map_community_report(
     };
 
     let response = client
-        .post(OLLAMA_URL)
+        .post(format!("{}/api/chat", ollama_url))
         .json(&request)
         .send()
         .await
@@ -271,6 +272,7 @@ pub async fn map_community_report(
 
 pub async fn map_all_communities(
     client: &Client,
+    ollama_url: &str,
     model: &str,
     query: &str,
     reports: &[ComunityReport],
@@ -281,7 +283,7 @@ pub async fn map_all_communities(
     println!("Processing {} communities...\n", reports.len());
 
     for report in reports {
-        let result = map_community_report(client, model, query, report).await?;
+        let result = map_community_report(client, ollama_url, model, query, report).await?;
 
         let is_relevant = result.relevant && result.relevance_score > relevancethreshold;
 
@@ -306,6 +308,7 @@ pub async fn map_all_communities(
 
 pub async fn reduce_answer(
     client: &Client,
+    ollama_url: &str,
     model: &str,
     query: &str,
     mut relevant_points: Vec<RelevantPoints>,
@@ -351,7 +354,7 @@ pub async fn reduce_answer(
     };
 
     let response = client
-        .post(OLLAMA_URL)
+        .post(format!("{}/api/chat", ollama_url))
         .json(&request)
         .send()
         .await
@@ -367,6 +370,7 @@ pub async fn reduce_answer(
 
 pub async fn global_search(
     client: &Client,
+    ollama_url: &str,
     model: &str,
     query: &str,
     reports: &[ComunityReport],
@@ -375,11 +379,11 @@ pub async fn global_search(
     println!("Global Search '{}'", query);
 
     let relevant_points =
-        map_all_communities(client, model, query, reports, relevancethreshold).await?;
+        map_all_communities(client, ollama_url, model, query, reports, relevancethreshold).await?;
 
     println!("\nFound {} relevant communities.", relevant_points.len());
 
-    let answer = reduce_answer(client, model, query, relevant_points).await?;
+    let answer = reduce_answer(client, ollama_url, model, query, relevant_points).await?;
 
     Ok(answer)
 }

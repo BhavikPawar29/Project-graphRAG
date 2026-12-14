@@ -1,11 +1,14 @@
 mod graph;
 mod llm;
 mod models;
+mod config;
 
 use anyhow::{Ok, Result};
 use graph::KnowledgeGraph;
 use petgraph::visit::EdgeRef;
 use reqwest::Client;
+
+use config::Config;
 
 use crate::llm::{generate_community_report, global_search, extract_entities_and_relationships};
 
@@ -50,7 +53,10 @@ async fn main() -> Result<()> {
         Hybrid search combines dense retrieval with sparse BM25 scoring."#,
     ];
 
-    let model = "qwen3:4b-instruct";
+    let config = Config::from_env()?;
+
+    let ollama_url = &config.ollama_url;
+    let model = &config.ollama_model;
 
     let client = Client::new();
 
@@ -64,7 +70,7 @@ async fn main() -> Result<()> {
     for (i, chunk) in corpus.iter().enumerate() {
         println!("Processing chunk {}...", i + 1);
 
-        let extraction = extract_entities_and_relationships(&client, model, chunk).await?;
+        let extraction = extract_entities_and_relationships(&client, ollama_url, model, chunk).await?;
 
         let entity_count = extraction.entities.len();
         let relationship_count = extraction.relationships.len();
@@ -149,7 +155,7 @@ async fn main() -> Result<()> {
             .collect();
 
         let report =
-            generate_community_report(&client, model, community.id, members, &content).await?;
+            generate_community_report(&client, ollama_url, model, community.id, members, &content).await?;
 
         community_reports.push(report);
     }
@@ -180,7 +186,7 @@ async fn main() -> Result<()> {
 
     let query = "What are the main techniques for making LLMs more efficient and cost-effective?";
 
-    let answer = global_search(&client, model, query, &community_reports, 0.3).await?;
+    let answer = global_search(&client, ollama_url, model, query, &community_reports, 0.3).await?;
 
     println!("\n========== GLOBAL SEARCH ANSWER ==========\n");
     println!("{}", answer);
