@@ -133,4 +133,4 @@ The implementation uses `buffer_unordered` to limit in-flight requests. Original
 
 ## License
 
-This project is licensed under the MIT License. See LICENSE for details.
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
